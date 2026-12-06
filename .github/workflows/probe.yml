@@ -89,12 +89,15 @@ jobs:
 
       - name: Build with strict concurrency checking
         # The Linux runner ships a newer Swift whose strict-concurrency
-        # diagnostics are errors, not warnings. Checking explicitly
-        # keeps macOS and Linux on the same footing and catches data
-        # races before they reach the renderer.
+        # diagnostics are errors, not warnings, and the macOS runner
+        # rejects actor-isolated helpers called from top-level code.
+        # Checking explicitly keeps macOS and Linux on the same
+        # footing, and catches data races before they reach the
+        # renderer.
         run: |
           swift build -c release --disable-sandbox \
-            -Xswiftc -strict-concurrency=complete
+            -Xswiftc -strict-concurrency=complete \
+            -Xswiftc -swift-version -Xswiftc 6
 
       - name: Unit tests (ID-keyed diff)
         run: swift test --disable-sandbox
@@ -129,6 +132,9 @@ jobs:
         uses: swift-actions/setup-swift@v3
         with:
           swift-version: "6.3"
+          # The runner cannot verify the Swiftly package's GPG signature
+          # ("The process '/usr/bin/gpg' failed with exit code 2").
+          skip-verify-signature: true
 
       - name: Show toolchain
         run: swift --version

@@ -22,21 +22,40 @@ import PlushieSwift
 
 /// Collects check results.
 ///
-/// `@MainActor` because the whole probe runs on the main actor; the
-/// strict-concurrency checker requires the mutable counters to be
-/// actor-isolated rather than plain globals.
-@MainActor
-final class Results {
-    private(set) var checks = 0
-    private(set) var failures: [String] = []
+/// The counters are guarded by a lock rather than actor isolation.
+///
+/// Top-level code in `main.swift` is *not* implicitly
+/// `@MainActor`-isolated (only code in a `@main` type is), so an
+/// actor-isolated helper cannot be called from there without
+/// `MainActor.assumeIsolated` at every call site. A lock is simpler
+/// and behaves identically on every toolchain -- the macOS runner's
+/// stricter concurrency checking rejected the actor-isolated version
+/// that Linux accepted.
+final class Results: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _checks = 0
+    private var _failures: [String] = []
+
+    var checks: Int {
+        lock.lock(); defer { lock.unlock() }
+        return _checks
+    }
+
+    var failures: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return _failures
+    }
 
     func record(_ passed: Bool, _ label: String, _ detail: String) {
-        checks += 1
+        lock.lock()
+        _checks += 1
+        if !passed { _failures.append(label) }
+        lock.unlock()
+
         if passed {
             print("  ok   \(label)")
         } else {
             print("  FAIL \(label)\(detail.isEmpty ? "" : " -- \(detail)")")
-            failures.append(label)
         }
         // Flush eagerly: if the process is killed by a CI timeout,
         // buffered stdout would be lost and the log would be useless.
@@ -45,13 +64,8 @@ final class Results {
 }
 
 /// The shared results collector.
-///
-/// A global `let` of an actor-isolated type is initialised lazily, and
-/// that initialisation is not itself actor-isolated -- so it is forced
-/// here, on the main actor, once.
-let results: Results = MainActor.assumeIsolated { Results() }
+let results = Results()
 
-@MainActor
 func check(
     _ condition: Bool,
     _ label: String,
@@ -430,8 +444,8 @@ if let treeObj = responseTree?.objectValue {
 client.finish()
 
 print("\n== summary ==")
-let total = MainActor.assumeIsolated { results.checks }
-let failed = MainActor.assumeIsolated { results.failures }
+let total = results.checks
+let failed = results.failures
 print("  \(total - failed.count)/\(total) checks passed")
 if failed.isEmpty {
     print("PROBE_OK")
