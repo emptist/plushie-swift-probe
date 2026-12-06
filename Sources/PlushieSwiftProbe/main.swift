@@ -446,6 +446,160 @@ if let treeObj = responseTree?.objectValue {
           "no query_response within 10s")
 }
 
+// MARK: 6. Scripting surface (query / interact / tree_hash)
+//
+// The point of this section: `plushie/testing` is a thin wrapper over
+// protocol messages that the **renderer** implements -- selector
+// resolution, event synthesis and canvas hit-testing all live in
+// `plushie-renderer-lib/src/scripting.rs`. If that is true, a client
+// written in any language gets the whole testing surface for free,
+// without the plushie SDK.
+//
+// This section proves it from Swift.
+
+section("6. scripting surface (renderer-side, SDK-free)")
+
+// 6a. query with target "find" and a selector by id.
+do {
+    try client.send(.obj([
+        ("type", .string("query")),
+        ("session", .string("")),
+        ("id", .string("q-find")),
+        ("target", .string("find")),
+        ("selector", .obj([
+            ("by", .string("id")),
+            ("value", .string("root/column/button")),
+        ])),
+    ]))
+} catch {
+    check(false, "query(find) sent", "\(error)")
+}
+
+var foundNode: JSONValue?
+let findDeadline = Date().addingTimeInterval(5.0)
+while Date() < findDeadline && foundNode == nil {
+    if let msg = try? client.receive(timeout: 0.5),
+       msg.typeTag == "query_response",
+       msg.objectValue?["id"]?.stringValue == "q-find"
+    {
+        foundNode = msg.objectValue?["data"]
+    }
+}
+if let node = foundNode?.objectValue {
+    check(true, "query(find by id) answered")
+    check(node["id"]?.stringValue == "root/column/button",
+          "found the widget by id",
+          "got \(String(describing: node["id"]))")
+    check(node["type"]?.stringValue == "button",
+          "found widget has the right type",
+          "got \(String(describing: node["type"]))")
+} else {
+    check(false, "query(find by id) answered", "no response")
+}
+
+// 6b. query with a selector by text.
+do {
+    try client.send(.obj([
+        ("type", .string("query")),
+        ("session", .string("")),
+        ("id", .string("q-text")),
+        ("target", .string("find")),
+        ("selector", .obj([
+            ("by", .string("text")),
+            ("value", .string("hello from swift")),
+        ])),
+    ]))
+} catch {
+    check(false, "query(find by text) sent", "\(error)")
+}
+
+var foundByText: JSONValue?
+let textDeadline = Date().addingTimeInterval(5.0)
+while Date() < textDeadline && foundByText == nil {
+    if let msg = try? client.receive(timeout: 0.5),
+       msg.typeTag == "query_response",
+       msg.objectValue?["id"]?.stringValue == "q-text"
+    {
+        foundByText = msg.objectValue?["data"]
+    }
+}
+if let node = foundByText?.objectValue {
+    check(node["id"]?.stringValue == "root/column/label",
+          "found widget by its text content",
+          "got \(String(describing: node["id"]))")
+} else {
+    check(false, "found widget by its text content", "no response")
+}
+
+// 6c. interact: click a widget by selector. The renderer resolves the
+// selector and synthesises the event; the response carries it back.
+do {
+    try client.send(.obj([
+        ("type", .string("interact")),
+        ("session", .string("")),
+        ("id", .string("i-click")),
+        ("action", .string("click")),
+        ("selector", .obj([
+            ("by", .string("id")),
+            ("value", .string("root/column/button")),
+        ])),
+        ("payload", .object([:])),
+    ]))
+} catch {
+    check(false, "interact(click) sent", "\(error)")
+}
+
+var interactEvents: [JSONValue] = []
+let interactDeadline = Date().addingTimeInterval(5.0)
+while Date() < interactDeadline && interactEvents.isEmpty {
+    if let msg = try? client.receive(timeout: 0.5),
+       msg.typeTag == "interact_response",
+       msg.objectValue?["id"]?.stringValue == "i-click"
+    {
+        interactEvents = msg.objectValue?["events"]?.arrayValue ?? []
+    }
+}
+check(!interactEvents.isEmpty,
+      "interact(click) produced at least one event")
+if let first = interactEvents.first?.objectValue {
+    check(first["family"]?.stringValue == "click",
+          "the synthesised event is a click",
+          "got \(String(describing: first["family"]))")
+    check(first["id"]?.stringValue == "root/column/button",
+          "the click targets the widget we selected",
+          "got \(String(describing: first["id"]))")
+}
+
+// 6d. tree_hash: a canonical hash of the renderer's tree. Two
+// identical trees hash identically; that is what makes it usable as
+// an assertion key.
+do {
+    try client.send(.obj([
+        ("type", .string("tree_hash")),
+        ("session", .string("")),
+        ("id", .string("th-1")),
+        ("name", .string("main")),
+    ]))
+} catch {
+    check(false, "tree_hash sent", "\(error)")
+}
+
+var treeHash: String?
+let hashDeadline = Date().addingTimeInterval(5.0)
+while Date() < hashDeadline && treeHash == nil {
+    if let msg = try? client.receive(timeout: 0.5),
+       msg.typeTag == "tree_hash_response",
+       msg.objectValue?["id"]?.stringValue == "th-1"
+    {
+        treeHash = msg.objectValue?["hash"]?.stringValue
+    }
+}
+check(treeHash != nil, "tree_hash answered")
+if let h = treeHash {
+    check(!h.isEmpty, "tree_hash is non-empty for a non-empty tree", "got '\(h)'")
+    print("  tree hash: \(h.prefix(16))...")
+}
+
 // MARK: Done
 
 client.finish()
