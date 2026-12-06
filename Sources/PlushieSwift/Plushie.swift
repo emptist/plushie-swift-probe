@@ -63,7 +63,7 @@ public enum PlushieError: Error, CustomStringConvertible {
 /// between "absent" and "null" and makes tree construction awkward. The
 /// protocol spec is explicit that **null means "remove this key"** in
 /// `update_props`, so the distinction matters and is preserved here.
-public indirect enum JSONValue {
+public indirect enum JSONValue: Equatable {
     case null
     case bool(Bool)
     case int(Int)

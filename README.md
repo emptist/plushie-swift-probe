@@ -24,9 +24,39 @@ in CI.
 |---|---|
 | A Swift process can spawn `plushie-renderer` and complete the wire handshake | handshake section: `settings` → `hello`, protocol version checked |
 | The renderer accepts a UI tree sent from Swift | `snapshot` section, then the tree is read back with `query` |
-| The renderer accepts an **incremental** patch from Swift | `patch` section; the query response must contain the node the patch inserted |
-| Swift can decode what the renderer sends | `query_response` is parsed and its tree walked |
+| The renderer accepts an **incremental** patch computed by Swift | `patch` section; the query response must contain the node the patch inserted **and** the updated prop value |
+| Swift can compute the ID-keyed diff itself | `Sources/PlushieSwift/Diff.swift` + unit tests, including a round-trip property (`apply(diff(old,new), old) == new`) |
+| The "one new element → one insert op, nothing else touched" rule holds | asserted in the probe and in the diff tests |
 | It is not macOS-only | the `protocol` CI job runs on `ubuntu-latest` and `macos-latest` |
+
+## The ID-keyed diff
+
+The piece an SDK would normally do for you. `Sources/PlushieSwift/Diff.swift`
+implements it against the wire protocol's four ops:
+
+- `insert_child` — a node present in the new tree but not the old one
+- `remove_child` — a node present in the old tree but not the new one
+- `update_props` — a surviving node whose props changed (a merge; `null`
+  removes a key)
+- `replace_node` — a node whose type changed
+
+Nodes are addressed by **stable id**, never by position, and paths are
+recomputed against the new tree.
+
+### A protocol rule the reference does not document
+
+The renderer rejects a patch whose `update_props` / `replace_node` op comes
+*after* an `insert_child`:
+
+```
+invalid patch order: patch op at index 1 is update_props or replace_node,
+but updates and replacements must appear before insert_child
+```
+
+This rule is enforced by the renderer and is **not** in
+`docs/reference/wire-protocol.md`. It was found by running the probe — the
+diff now emits removals, then updates, then insertions, and a unit test
+locks the ordering in.
 
 ## The protocol, in brief
 
@@ -82,9 +112,9 @@ The probe runs both `--mock` and `--headless` in CI.
   question: the *protocol* is reachable from Swift, so the cost of a Swift
   binding is a known quantity rather than a guess.
 
-## The two bugs worth remembering
+## The three bugs worth remembering
 
-Both cost real debugging time and both are Swift/Foundation-specific.
+All three cost real debugging time, and all are Swift/Foundation-specific.
 
 1. **Foundation's `Pipe` buffers 64 KiB.** A plain
    `read(upToCount:)` on the reading end does not return until that buffer
@@ -97,12 +127,30 @@ Both cost real debugging time and both are Swift/Foundation-specific.
    error ("initializer for conditional binding must have Optional type").
    Write `if let x = try? f()` and treat `x` as non-optional.
 
+3. **`if let` on a parameter is not the value you want.** In a tree walk
+   that records each node's parent, the natural-looking
+   `if let parentId { parents[child.id] = parentId }` records the
+   *grandparent* (the parameter is the node's own parent, not the
+   child's). The bug produced an empty diff and no error message.
+
 ## CI jobs
 
 - `protocol` — the probe on Linux and macOS, in both `--mock` and
-  `--headless` modes.
-- `wasm` — builds the same package for `wasm32-unknown-unknown` using the
+  `--headless` modes, plus the diff unit tests.
+- `wasm` — builds the same package for `wasm32-unknown-wasip1` using the
   official SwiftWasm SDK. This tests the claim that "Swift has no web
   target" — a claim that deserves a test rather than an assertion.
 - `protocol-matrix` — the probe against several renderer releases, to check
   the wire protocol is stable across versions.
+
+### Notes on the CI setup
+
+- **No `setup-swift` in the protocol jobs.** GitHub's runners already ship
+  Swift 6.4.3, and `swift-actions/setup-swift@v2` fails on
+  ubuntu-24.04 with *"Version 26.04 of Ubuntu is not supported"*.
+- **The wasm job does use `setup-swift@v3`** (Swiftly-based) on
+  ubuntu-22.04, pinned to Swift 6.3, because the SwiftWasm 6.3 SDK is
+  built against `apple/swift` 6.3-RELEASE.
+- **SwiftPM's sandbox is disabled** (`--disable-sandbox`): on some
+  machines it fails with `sandbox-exec: sandbox_apply: Operation not
+  permitted`.

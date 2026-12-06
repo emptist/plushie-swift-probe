@@ -87,6 +87,9 @@ jobs:
       - name: Build
         run: swift build -c release --disable-sandbox
 
+      - name: Unit tests (ID-keyed diff)
+        run: swift test --disable-sandbox
+
       - name: Run protocol probe (mock)
         env:
           PLUSHIE_RENDERER: ${{ env.PLUSHIE_RENDERER }}
@@ -174,4 +177,5 @@ jobs:
         run: |
           set -euo pipefail
           swift build -c release --disable-sandbox
+          swift test --disable-sandbox
           .build/release/plushie-swift-probe

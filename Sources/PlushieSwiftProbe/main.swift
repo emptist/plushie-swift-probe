@@ -181,28 +181,110 @@ do {
 
 section("3. patch (incremental update)")
 
-// `insert_child` at path [0] -> the column (child 0 of root) gets a
-// third child at index 2.
-//
-// The `path` in a patch op addresses the **parent** node, as a
-// sequence of child indices from the root. The `index` field is where
-// the new child goes inside that parent. (Addressing [0, 2] instead
-// would mean "navigate to the column's third child", which does not
-// exist yet -- the renderer rejects it as out of bounds.)
-do {
-    try client.sendPatch([
-        PatchOp(op: "insert_child", path: [0], extra: [
-            "index": .int(2),
-            "node": TreeNode(
-                id: "root/column/text2",
-                typeName: "text",
-                props: ["content": .string("added by patch")]
-            ).wireValue(),
-        ]),
+// The ops are produced by our own ID-keyed diff, then handed to the
+// renderer. This is the whole point: a Swift client computes the
+// incremental update itself, exactly as the protocol intends.
+let diffOld = DiffNode(
+    id: "root",
+    typeName: "window",
+    props: ["title": .string("Swift probe")],
+    children: [
+        DiffNode(
+            id: "root/column",
+            typeName: "column",
+            props: ["padding": .int(16), "spacing": .int(8)],
+            children: [
+                DiffNode(
+                    id: "root/column/label",
+                    typeName: "text",
+                    props: ["content": .string("hello from swift")]),
+                DiffNode(
+                    id: "root/column/button",
+                    typeName: "button",
+                    props: ["label": .string("press me")]),
+            ]),
     ])
-    check(true, "insert_child patch sent")
+
+// The "new" tree: same chart, plus one bar, with the button's label
+// changed. A real app would diff its own model against the previous
+// view; here the diff is computed by the same code path.
+let diffNew = DiffNode(
+    id: "root",
+    typeName: "window",
+    props: ["title": .string("Swift probe")],
+    children: [
+        DiffNode(
+            id: "root/column",
+            typeName: "column",
+            props: ["padding": .int(16), "spacing": .int(8)],
+            children: [
+                DiffNode(
+                    id: "root/column/label",
+                    typeName: "text",
+                    props: ["content": .string("hello from swift")]),
+                DiffNode(
+                    id: "root/column/button",
+                    typeName: "button",
+                    props: ["label": .string("pressed")]),
+                DiffNode(
+                    id: "root/column/text2",
+                    typeName: "text",
+                    props: ["content": .string("added by patch")]),
+            ]),
+    ])
+
+let diffOps = diffTrees(old: diffOld, new: diffNew)
+print("  diff produced \(diffOps.count) op(s):")
+for op in diffOps {
+    print("    \(op.kind.rawValue) path=\(op.path) index=\(op.index.map(String.init) ?? "-")")
+}
+
+// The hard requirement this project works to: one new element produces
+// one insert op, and nothing else is touched.
+check(
+    diffOps.filter { $0.kind == .insertChild }.count == 1,
+    "exactly one insert op for the new element")
+check(
+    diffOps.filter { $0.kind == .removeChild }.isEmpty,
+    "no remove ops (nothing was deleted)")
+check(
+    diffOps.filter { $0.kind == .updateProps }.count == 1,
+    "exactly one update_props op (the changed label)")
+
+// Send the diff's ops to the renderer as wire patch ops.
+let wireOps: [PatchOp] = diffOps.map { op in
+    switch op.kind {
+    case .insertChild:
+        return PatchOp(
+            op: "insert_child",
+            path: op.path,
+            extra: [
+                "index": .int(op.index ?? 0),
+                "node": nodeToWire(op.node!),
+            ])
+    case .removeChild:
+        return PatchOp(
+            op: "remove_child",
+            path: op.path,
+            extra: ["index": .int(op.index ?? 0)])
+    case .updateProps:
+        var props: [String: JSONValue] = [:]
+        for (k, v) in op.props ?? [:] { props[k] = v }
+        return PatchOp(
+            op: "update_props", path: op.path,
+            extra: ["props": .object(props)])
+    case .replaceNode:
+        return PatchOp(
+            op: "replace_node", path: op.path,
+            extra: ["node": nodeToWire(op.node!)])
+    }
+}
+
+do {
+    try client.sendPatch(wireOps)
+    check(true, "patch sent (\(wireOps.count) ops)")
 } catch {
-    check(false, "insert_child patch sent", "\(error)")
+    check(false, "patch sent", "\(error)")
 }
 
 // An empty patch list must be suppressed entirely (spec: identical trees
@@ -304,8 +386,17 @@ if let treeObj = responseTree?.objectValue {
           "renderer has 3 children (2 from snapshot + 1 from patch)",
           "got \(kidIDs.count)")
     check(kidIDs.contains("root/column/text2"),
-          "the node inserted by our patch is present",
+          "the node inserted by our diff is present",
           "got \(kidIDs)")
+
+    // And the prop update must have landed too.
+    let button = kids.first {
+        $0.objectValue?["id"]?.stringValue == "root/column/button"
+    }?.objectValue
+    check(
+        button?["props"]?.objectValue?["label"]?.stringValue == "pressed",
+        "the updated prop value is present in the renderer's tree",
+        "got \(String(describing: button?["props"]))")
 } else {
     check(false, "query_response received",
           "no query_response within 10s")

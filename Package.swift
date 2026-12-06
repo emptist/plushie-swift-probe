@@ -20,5 +20,8 @@ let package = Package(
         .executableTarget(
             name: "PlushieSwiftProbe",
             dependencies: ["PlushieSwift"]),
+        .testTarget(
+            name: "PlushieSwiftTests",
+            dependencies: ["PlushieSwift"]),
     ]
 )
