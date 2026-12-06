@@ -44,12 +44,20 @@ final class Results {
     }
 }
 
-let results = Results()
+/// The shared results collector.
+///
+/// A global `let` of an actor-isolated type is initialised lazily, and
+/// that initialisation is not itself actor-isolated -- so it is forced
+/// here, on the main actor, once.
+let results: Results = MainActor.assumeIsolated { Results() }
 
-func check(_ condition: Bool, _ label: String, _ detail: @autoclosure () -> String = "") {
-    MainActor.assumeIsolated {
-        results.record(condition, label, detail())
-    }
+@MainActor
+func check(
+    _ condition: Bool,
+    _ label: String,
+    _ detail: @autoclosure () -> String = ""
+) {
+    results.record(condition, label, detail())
 }
 
 func section(_ title: String) {
@@ -422,8 +430,8 @@ if let treeObj = responseTree?.objectValue {
 client.finish()
 
 print("\n== summary ==")
-let total = results.checks
-let failed = results.failures
+let total = MainActor.assumeIsolated { results.checks }
+let failed = MainActor.assumeIsolated { results.failures }
 print("  \(total - failed.count)/\(total) checks passed")
 if failed.isEmpty {
     print("PROBE_OK")

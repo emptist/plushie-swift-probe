@@ -157,11 +157,20 @@ public indirect enum JSONValue: Equatable {
         switch any {
         case is NSNull:
             return .null
-        case let b as Bool where type(of: any) == type(of: true):
-            return .bool(b)
         case let n as NSNumber:
-            // NSNumber erases Bool vs Int, so check the ObjC type encoding.
-            if CFGetTypeID(n) == CFBooleanGetTypeID() { return .bool(n.boolValue) }
+            // `NSNumber` erases Bool vs Int on Apple platforms, and the
+            // CoreFoundation way to recover it
+            // (`CFGetTypeID`/`CFBooleanGetTypeID`) does not exist on
+            // Linux at all -- using it failed the Linux CI build
+            // outright. The portable discriminator is the dynamic type
+            // name: Darwin yields `__NSCFBoolean` for JSON booleans and
+            // `__NSCFNumber` for numbers.
+            //
+            // This check must come BEFORE the numeric handling: an
+            // `as? Bool` cast succeeds for the integers 0 and 1 too, so
+            // testing that cast first silently turned the number 1 into
+            // a Bool.
+            if isBooleanNumber(n) { return .bool(n.boolValue) }
             let d = n.doubleValue
             if d == d.rounded() && abs(d) < 9.007199254740992e15 {
                 return .int(n.intValue)
@@ -178,6 +187,17 @@ public indirect enum JSONValue: Equatable {
         default:
             return .null
         }
+    }
+
+    /// Whether an `NSNumber` carries a Boolean rather than a number.
+    ///
+    /// Uses only portable API. On Darwin, `JSONSerialization` produces
+    /// `__NSCFBoolean` for JSON booleans; swift-corelibs-foundation
+    /// produces `NSNumber` subclasses whose description mentions
+    /// "Bool". Checking the dynamic type's name works on both, and
+    /// avoids CoreFoundation entirely.
+    private static func isBooleanNumber(_ n: NSNumber) -> Bool {
+        String(describing: type(of: n)).contains("Bool")
     }
 
     public static func parse(_ data: Data) throws -> JSONValue {
