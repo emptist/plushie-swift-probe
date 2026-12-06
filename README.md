@@ -145,20 +145,22 @@ All four cost real debugging time, and all are Swift-specific.
 
 - `protocol` — the probe on Linux and macOS, in both `--mock` and
   `--headless` modes, plus the diff unit tests.
-- `wasm` — builds the same package for `wasm32-unknown-wasip1` using the
-  official SwiftWasm SDK. This tests the claim that "Swift has no web
-  target" — a claim that deserves a test rather than an assertion.
 - `protocol-matrix` — the probe against several renderer releases, to check
   the wire protocol is stable across versions.
+
+There was a Swift→WebAssembly job here too. It was removed on the owner's
+instruction: the project targets Apple platforms, so the web target is out
+of scope.
 
 ### Notes on the CI setup
 
 - **No `setup-swift` in the protocol jobs.** GitHub's runners already ship
   Swift 6.4.3, and `swift-actions/setup-swift@v2` fails on
   ubuntu-24.04 with *"Version 26.04 of Ubuntu is not supported"*.
-- **The wasm job does use `setup-swift@v3`** (Swiftly-based) on
-  ubuntu-22.04, pinned to Swift 6.3, because the SwiftWasm 6.3 SDK is
-  built against `apple/swift` 6.3-RELEASE.
 - **SwiftPM's sandbox is disabled** (`--disable-sandbox`): on some
   machines it fails with `sandbox-exec: sandbox_apply: Operation not
   permitted`.
+- **Both runners build with `-swift-version 6` and
+  `-strict-concurrency=complete`.** The two runners ship different Swift
+  patch levels, and one of them rejects constructs the other accepts.
+  Building under the strictest settings on both keeps them honest.

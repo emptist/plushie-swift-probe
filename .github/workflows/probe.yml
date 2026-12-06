@@ -7,16 +7,16 @@ name: plushie-swift-probe
 #                       Runs on Linux AND macOS, so it also answers
 #                       "does a Swift binding have to be macOS-only?".
 #
-#   job "wasm"      -- can Swift target WebAssembly? (The Swift-vs-Gleam
-#                       evaluation claimed Swift has no web target.
-#                       That claim is falsifiable, so it gets tested.)
-#
 #   job "protocol-matrix" -- the same probe against several renderer
 #                       versions, to check the wire protocol is stable
 #                       across releases.
 #
 # Everything here is protocol-level: `--mock` needs no GPU and no
 # display server, so it runs on a bare CI runner.
+#
+# (There was a Swift->WebAssembly job here. It was removed on the
+# owner's instruction -- the project targets Apple platforms, so the
+# web target is out of scope.)
 
 on:
   push:
@@ -118,49 +118,6 @@ jobs:
           set -euo pipefail
           .build/release/plushie-swift-probe
 
-  wasm:
-    name: swift -> wasm target
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      # The SwiftWasm 6.3 SDK is built against apple/swift 6.3-RELEASE,
-      # so the host compiler has to be 6.3 as well. setup-swift v3 uses
-      # Swiftly and works on ubuntu-22.04 (v2 does not support
-      # ubuntu-24.04 at all).
-      - name: Select Swift version
-        uses: swift-actions/setup-swift@v3
-        with:
-          swift-version: "6.3"
-          # The runner cannot verify the Swiftly package's GPG signature
-          # ("The process '/usr/bin/gpg' failed with exit code 2").
-          skip-verify-signature: true
-
-      - name: Show toolchain
-        run: swift --version
-
-      - name: Install WebAssembly Swift SDK
-        run: |
-          set -euo pipefail
-          # Install command and checksum are taken verbatim from the
-          # official SwiftWasm 6.3 release notes:
-          # https://github.com/swiftwasm/swift/releases/tag/swift-wasm-6.3-RELEASE
-          swift sdk install \
-            https://github.com/swiftwasm/swift/releases/download/swift-wasm-6.3-RELEASE/swift-wasm-6.3-RELEASE-wasm32-unknown-wasip1.artifactbundle.zip \
-            --checksum 6704d137e532f1ac31eafedd80658f9ee61239f2b6291216a02da32361ea9dcb
-          swift sdk list
-
-      - name: Build for WebAssembly
-        run: |
-          set -euo pipefail
-          swift build \
-            --swift-sdk wasm32-unknown-wasip1 \
-            -c release --disable-sandbox
-
-      - name: Report artifact
-        run: |
-          ls -la .build/wasm32-unknown-wasip1/release/ || \
-          ls -la .build/*/release/ | head -30
 
   protocol-matrix:
     name: protocol across renderer versions
