@@ -3,6 +3,9 @@ import PackageDescription
 
 let package = Package(
     name: "plushie-swift-probe",
+    // `platforms` declares minimum deployment targets for Apple
+    // platforms only; Linux and WebAssembly are unaffected. Keep it
+    // minimal so the same package builds on every CI runner.
     platforms: [
         .macOS(.v13),
     ],

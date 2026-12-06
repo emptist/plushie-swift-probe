@@ -43,11 +43,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Swift version
-        uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: "6.0"
-
+      # No setup-swift step on purpose: GitHub's ubuntu-latest and
+      # macos-latest runners already ship Swift 6.4.3, and the v2 of
+      # swift-actions/setup-swift fails on ubuntu-24.04 with
+      # "Version 26.04 of Ubuntu is not supported".
       - name: Show toolchain
         run: |
           swift --version
@@ -106,38 +105,44 @@ jobs:
 
   wasm:
     name: swift -> wasm target
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
+      # The SwiftWasm 6.3 SDK is built against apple/swift 6.3-RELEASE,
+      # so the host compiler has to be 6.3 as well. setup-swift v3 uses
+      # Swiftly and works on ubuntu-22.04 (v2 does not support
+      # ubuntu-24.04 at all).
       - name: Select Swift version
-        uses: swift-actions/setup-swift@v2
+        uses: swift-actions/setup-swift@v3
         with:
-          swift-version: "6.0"
+          swift-version: "6.3"
 
-      - name: Install WebAssembly SDK
+      - name: Show toolchain
+        run: swift --version
+
+      - name: Install WebAssembly Swift SDK
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.swiftpm/swift-sdks"
-          cd "$HOME/.swiftpm/swift-sdks"
-          # Official SwiftWasm SDK for the 6.0 release branch.
-          base="https://download.swift.org/swift-wasm-6.0-RELEASE"
-          artifact="swift-wasm-6.0-RELEASE-wasm32-unknown-unknown-ubuntu-22.04.tar.gz"
-          curl -fsSL --retry 3 -o sdk.tar.gz "$base/$artifact"
-          mkdir -p sdk
-          tar -xzf sdk.tar.gz -C sdk --strip-components=1
-          swift sdk install sdk
+          # Install command and checksum are taken verbatim from the
+          # official SwiftWasm 6.3 release notes:
+          # https://github.com/swiftwasm/swift/releases/tag/swift-wasm-6.3-RELEASE
+          swift sdk install \
+            https://github.com/swiftwasm/swift/releases/download/swift-wasm-6.3-RELEASE/swift-wasm-6.3-RELEASE-wasm32-unknown-wasip1.artifactbundle.zip \
+            --checksum 6704d137e532f1ac31eafedd80658f9ee61239f2b6291216a02da32361ea9dcb
+          swift sdk list
 
       - name: Build for WebAssembly
         run: |
           set -euo pipefail
           swift build \
-            --swift-sdk aarch64-unknown-linux-musl \
-            --triple wasm32-unknown-unknown \
+            --swift-sdk wasm32-unknown-wasip1 \
             -c release --disable-sandbox
 
       - name: Report artifact
-        run: ls -la .build/wasm32-unknown-unknown/release/ || true
+        run: |
+          ls -la .build/wasm32-unknown-wasip1/release/ || \
+          ls -la .build/*/release/ | head -30
 
   protocol-matrix:
     name: protocol across renderer versions
@@ -149,11 +154,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Swift version
-        uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: "6.0"
-
+      # The runner's preinstalled Swift is used; see the note in the
+      # "protocol" job.
       - name: Download renderer ${{ matrix.version }}
         shell: bash
         run: |
