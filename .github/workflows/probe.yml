@@ -1,0 +1,175 @@
+name: plushie-swift-probe
+
+# What this CI proves, that a local machine could not:
+#
+#   job "protocol"  -- a Swift process really drives the plushie-renderer
+#                       subprocess: handshake, snapshot, patch, query.
+#                       Runs on Linux AND macOS, so it also answers
+#                       "does a Swift binding have to be macOS-only?".
+#
+#   job "wasm"      -- can Swift target WebAssembly? (The Swift-vs-Gleam
+#                       evaluation claimed Swift has no web target.
+#                       That claim is falsifiable, so it gets tested.)
+#
+#   job "protocol-matrix" -- the same probe against several renderer
+#                       versions, to check the wire protocol is stable
+#                       across releases.
+#
+# Everything here is protocol-level: `--mock` needs no GPU and no
+# display server, so it runs on a bare CI runner.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  RENDERER_REPO: plushie-ui/plushie-rust
+
+jobs:
+  protocol:
+    name: protocol (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: plushie-renderer-linux-x86_64
+          - os: macos-latest
+            asset: plushie-renderer-darwin-aarch64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Swift version
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+
+      - name: Show toolchain
+        run: |
+          swift --version
+          uname -a
+
+      - name: Download plushie renderer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plushie"
+          cd "$RUNNER_TEMP/plushie"
+          base="https://github.com/${RENDERER_REPO}/releases/download/v0.7.1"
+          # Try the pinned release first; fall back to "latest" so a
+          # release-tag change does not silently kill the probe.
+          if ! curl -fsSL --retry 3 -o renderer "$base/${{ matrix.asset }}"; then
+            echo "pinned v0.7.1 asset unavailable, trying latest release"
+            url=$(curl -fsSL "https://api.github.com/repos/${RENDERER_REPO}/releases/latest" \
+                  | grep -o "https://[^\"]*${{ matrix.asset }}" | head -1)
+            test -n "$url"
+            curl -fsSL --retry 3 -o renderer "$url"
+          fi
+          chmod +x renderer
+          # Verify the published checksum when one is available.
+          if curl -fsSL --retry 3 -o renderer.sha256 "$base/${{ matrix.asset }}.sha256"; then
+            expected=$(cut -d' ' -f1 renderer.sha256)
+            actual=$(shasum -a 256 renderer | cut -d' ' -f1)
+            if [ "$expected" != "$actual" ]; then
+              echo "checksum mismatch: expected $expected got $actual"
+              exit 1
+            fi
+            echo "checksum verified"
+          else
+            echo "no published checksum; skipping verification"
+          fi
+          "$RUNNER_TEMP/plushie/renderer" --version || true
+          echo "PLUSHIE_RENDERER=$RUNNER_TEMP/plushie/renderer" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: swift build -c release --disable-sandbox
+
+      - name: Run protocol probe (mock)
+        env:
+          PLUSHIE_RENDERER: ${{ env.PLUSHIE_RENDERER }}
+          PLUSHIE_MODE: mock
+        run: |
+          set -euo pipefail
+          .build/release/plushie-swift-probe
+
+      - name: Run protocol probe (headless, real rendering)
+        env:
+          PLUSHIE_RENDERER: ${{ env.PLUSHIE_RENDERER }}
+          PLUSHIE_MODE: headless
+        run: |
+          set -euo pipefail
+          .build/release/plushie-swift-probe
+
+  wasm:
+    name: swift -> wasm target
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Swift version
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+
+      - name: Install WebAssembly SDK
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.swiftpm/swift-sdks"
+          cd "$HOME/.swiftpm/swift-sdks"
+          # Official SwiftWasm SDK for the 6.0 release branch.
+          base="https://download.swift.org/swift-wasm-6.0-RELEASE"
+          artifact="swift-wasm-6.0-RELEASE-wasm32-unknown-unknown-ubuntu-22.04.tar.gz"
+          curl -fsSL --retry 3 -o sdk.tar.gz "$base/$artifact"
+          mkdir -p sdk
+          tar -xzf sdk.tar.gz -C sdk --strip-components=1
+          swift sdk install sdk
+
+      - name: Build for WebAssembly
+        run: |
+          set -euo pipefail
+          swift build \
+            --swift-sdk aarch64-unknown-linux-musl \
+            --triple wasm32-unknown-unknown \
+            -c release --disable-sandbox
+
+      - name: Report artifact
+        run: ls -la .build/wasm32-unknown-unknown/release/ || true
+
+  protocol-matrix:
+    name: protocol across renderer versions
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [v0.7.1, v0.7.0]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Swift version
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+
+      - name: Download renderer ${{ matrix.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plushie"
+          cd "$RUNNER_TEMP/plushie"
+          base="https://github.com/${RENDERER_REPO}/releases/download/${{ matrix.version }}"
+          curl -fsSL --retry 3 -o renderer "$base/plushie-renderer-linux-x86_64"
+          chmod +x renderer
+          echo "PLUSHIE_RENDERER=$RUNNER_TEMP/plushie/renderer" >> "$GITHUB_ENV"
+
+      - name: Build and probe
+        env:
+          PLUSHIE_RENDERER: ${{ env.PLUSHIE_RENDERER }}
+          PLUSHIE_MODE: mock
+        run: |
+          set -euo pipefail
+          swift build -c release --disable-sandbox
+          .build/release/plushie-swift-probe
