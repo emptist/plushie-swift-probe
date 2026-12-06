@@ -20,6 +20,16 @@ import PlushieSwift
 
 // MARK: - Test harness
 
+/// Print a line and flush it.
+///
+/// `fflush(stdout)` is not concurrency-safe under the Swift 6 language
+/// mode ("reference to var 'stdout' is not concurrency-safe because it
+/// involves shared mutable state"), so the write goes straight to the
+/// standard output file handle instead.
+func emit(_ line: String) {
+    FileHandle.standardOutput.write(Data((line + "\n").utf8))
+}
+
 /// Collects check results.
 ///
 /// The counters are guarded by a lock rather than actor isolation.
@@ -53,13 +63,10 @@ final class Results: @unchecked Sendable {
         lock.unlock()
 
         if passed {
-            print("  ok   \(label)")
+            emit("  ok   \(label)")
         } else {
-            print("  FAIL \(label)\(detail.isEmpty ? "" : " -- \(detail)")")
+            emit("  FAIL \(label)\(detail.isEmpty ? "" : " -- \(detail)")")
         }
-        // Flush eagerly: if the process is killed by a CI timeout,
-        // buffered stdout would be lost and the log would be useless.
-        fflush(stdout)
     }
 }
 
@@ -75,7 +82,7 @@ func check(
 }
 
 func section(_ title: String) {
-    print("\n== \(title) ==")
+    emit("\n== \(title) ==")
 }
 
 // MARK: - Locate the renderer
@@ -112,11 +119,11 @@ func findRenderer() -> String? {
 // MARK: - Main
 
 guard let rendererPath = findRenderer() else {
-    print("FATAL: plushie-renderer not found.")
-    print("  set PLUSHIE_RENDERER=/path/to/plushie-renderer")
+    emit("FATAL: plushie-renderer not found.")
+    emit("  set PLUSHIE_RENDERER=/path/to/plushie-renderer")
     exit(2)
 }
-print("renderer: \(rendererPath)")
+emit("renderer: \(rendererPath)")
 
 // `--mock` is protocol-only: no GPU, no display server. That is what
 // makes this probe runnable on a headless CI runner.
@@ -130,7 +137,7 @@ do {
     client = try PlushieClient(
         executable: rendererPath, arguments: rendererArgs)
 } catch {
-    print("FATAL: could not start renderer: \(error)")
+    emit("FATAL: could not start renderer: \(error)")
     exit(2)
 }
 
@@ -173,7 +180,7 @@ if let h = hello {
     check(
         obj["widgets"]?.arrayValue != nil,
         "hello advertises widget type names")
-    print("  hello: \(obj["version"]?.stringValue ?? "?") "
+    emit("  hello: \(obj["version"]?.stringValue ?? "?") "
         + "backend=\(obj["backend"]?.stringValue ?? "?") "
         + "transport=\(obj["transport"]?.stringValue ?? "?")")
 }
@@ -271,9 +278,9 @@ let diffNew = DiffNode(
     ])
 
 let diffOps = diffTrees(old: diffOld, new: diffNew)
-print("  diff produced \(diffOps.count) op(s):")
+emit("  diff produced \(diffOps.count) op(s):")
 for op in diffOps {
-    print("    \(op.kind.rawValue) path=\(op.path) index=\(op.index.map(String.init) ?? "-")")
+    emit("    \(op.kind.rawValue) path=\(op.path) index=\(op.index.map(String.init) ?? "-")")
 }
 
 // The hard requirement this project works to: one new element produces
@@ -350,11 +357,11 @@ while Date() < deadline && inbound.count < 8 {
     }
 }
 
-print("  received \(inbound.count) unsolicited inbound message(s)")
+emit("  received \(inbound.count) unsolicited inbound message(s)")
 for msg in inbound {
     let tag = msg.typeTag ?? "<none>"
     let family = msg.objectValue?["family"]?.stringValue ?? ""
-    print("    type=\(tag)\(family.isEmpty ? "" : " family=\(family)")")
+    emit("    type=\(tag)\(family.isEmpty ? "" : " family=\(family)")")
     check(true, "inbound message decoded (\(tag))")
 }
 
@@ -418,7 +425,7 @@ if let treeObj = responseTree?.objectValue {
 
     let kids = column?["children"]?.arrayValue ?? []
     let kidIDs = kids.compactMap { $0.objectValue?["id"]?.stringValue }
-    print("  column children: \(kidIDs)")
+    emit("  column children: \(kidIDs)")
     check(kidIDs.count == 3,
           "renderer has 3 children (2 from snapshot + 1 from patch)",
           "got \(kidIDs.count)")
@@ -443,15 +450,15 @@ if let treeObj = responseTree?.objectValue {
 
 client.finish()
 
-print("\n== summary ==")
+emit("\n== summary ==")
 let total = results.checks
 let failed = results.failures
-print("  \(total - failed.count)/\(total) checks passed")
+emit("  \(total - failed.count)/\(total) checks passed")
 if failed.isEmpty {
-    print("PROBE_OK")
+    emit("PROBE_OK")
     exit(0)
 } else {
-    for f in failed { print("  failed: \(f)") }
-    print("PROBE_FAILED")
+    for f in failed { emit("  failed: \(f)") }
+    emit("PROBE_FAILED")
     exit(1)
 }
