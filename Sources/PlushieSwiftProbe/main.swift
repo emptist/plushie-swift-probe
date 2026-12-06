@@ -20,21 +20,36 @@ import PlushieSwift
 
 // MARK: - Test harness
 
-var failures: [String] = []
-var checks = 0
+/// Collects check results.
+///
+/// `@MainActor` because the whole probe runs on the main actor; the
+/// strict-concurrency checker requires the mutable counters to be
+/// actor-isolated rather than plain globals.
+@MainActor
+final class Results {
+    private(set) var checks = 0
+    private(set) var failures: [String] = []
+
+    func record(_ passed: Bool, _ label: String, _ detail: String) {
+        checks += 1
+        if passed {
+            print("  ok   \(label)")
+        } else {
+            print("  FAIL \(label)\(detail.isEmpty ? "" : " -- \(detail)")")
+            failures.append(label)
+        }
+        // Flush eagerly: if the process is killed by a CI timeout,
+        // buffered stdout would be lost and the log would be useless.
+        fflush(stdout)
+    }
+}
+
+let results = Results()
 
 func check(_ condition: Bool, _ label: String, _ detail: @autoclosure () -> String = "") {
-    checks += 1
-    if condition {
-        print("  ok   \(label)")
-    } else {
-        let d = detail()
-        print("  FAIL \(label)\(d.isEmpty ? "" : " -- \(d)")")
-        failures.append(label)
+    MainActor.assumeIsolated {
+        results.record(condition, label, detail())
     }
-    // Flush eagerly: if the process is killed by a CI timeout, buffered
-    // stdout would be lost and the log would be useless.
-    fflush(stdout)
 }
 
 func section(_ title: String) {
@@ -407,12 +422,14 @@ if let treeObj = responseTree?.objectValue {
 client.finish()
 
 print("\n== summary ==")
-print("  \(checks - failures.count)/\(checks) checks passed")
-if failures.isEmpty {
+let total = results.checks
+let failed = results.failures
+print("  \(total - failed.count)/\(total) checks passed")
+if failed.isEmpty {
     print("PROBE_OK")
     exit(0)
 } else {
-    for f in failures { print("  failed: \(f)") }
+    for f in failed { print("  failed: \(f)") }
     print("PROBE_FAILED")
     exit(1)
 }

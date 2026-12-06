@@ -112,9 +112,9 @@ The probe runs both `--mock` and `--headless` in CI.
   question: the *protocol* is reachable from Swift, so the cost of a Swift
   binding is a known quantity rather than a guess.
 
-## The three bugs worth remembering
+## The four bugs worth remembering
 
-All three cost real debugging time, and all are Swift/Foundation-specific.
+All four cost real debugging time, and all are Swift-specific.
 
 1. **Foundation's `Pipe` buffers 64 KiB.** A plain
    `read(upToCount:)` on the reading end does not return until that buffer
@@ -132,6 +132,14 @@ All three cost real debugging time, and all are Swift/Foundation-specific.
    `if let parentId { parents[child.id] = parentId }` records the
    *grandparent* (the parameter is the node's own parent, not the
    child's). The bug produced an empty diff and no error message.
+
+4. **Capturing a mutable local in a `@Sendable` closure is a data race.**
+   `readabilityHandler` runs off the calling thread, so mutating a
+   captured `var` is unsound. Under `-strict-concurrency=complete` it is
+   a hard error; on the Linux runner's toolchain it failed the build
+   while macOS only warned. The fix is a `final class` with a lock
+   (`@unchecked Sendable`), and the CI now builds with strict
+   concurrency checking on both platforms so the two stay in step.
 
 ## CI jobs
 

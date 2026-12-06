@@ -309,8 +309,14 @@ public final class RendererProcess {
 
         // Wire up the wire-stream reader before launching, so no bytes
         // can be missed between spawn and handler installation.
+        //
+        // The partial-line buffer lives in a `final class` (reference
+        // semantics) rather than being captured as a `var` by the
+        // handler closure. Capturing and mutating a local `var` from a
+        // concurrently-executing closure is a data race -- a warning on
+        // some toolchains and a hard error under Swift 6 language mode.
         let sink = queue
-        var pending = Data()
+        let splitter = LineSplitter()
         outPipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty {
@@ -318,11 +324,8 @@ public final class RendererProcess {
                 sink.close()
                 return
             }
-            pending.append(data)
-            while let idx = pending.firstIndex(of: 0x0A) {
-                let line = pending[pending.startIndex..<idx]
-                pending = pending[pending.index(after: idx)...]
-                if !line.isEmpty { sink.push(Data(line)) }
+            for line in splitter.consume(data) {
+                sink.push(line)
             }
         }
 
@@ -372,10 +375,37 @@ public final class RendererProcess {
     }
 }
 
+// MARK: - Line splitter
+
+/// Splits a byte stream into newline-delimited frames.
+///
+/// A `final class` so it can be shared by reference with a
+/// concurrently-executing closure without capturing a mutable local.
+/// `Sendable` because the readability handler runs off the calling
+/// thread; the lock makes that safe.
+final class LineSplitter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = Data()
+
+    /// Append `data` and return any complete lines it produced.
+    func consume(_ data: Data) -> [Data] {
+        lock.lock()
+        defer { lock.unlock() }
+        pending.append(data)
+        var lines: [Data] = []
+        while let idx = pending.firstIndex(of: 0x0A) {
+            let line = pending[pending.startIndex..<idx]
+            pending = pending[pending.index(after: idx)...]
+            if !line.isEmpty { lines.append(Data(line)) }
+        }
+        return lines
+    }
+}
+
 // MARK: - Message queue
 
 /// A thread-safe FIFO of raw message lines with a timed wait.
-final class MessageQueue {
+final class MessageQueue: @unchecked Sendable {
     private var items: [Data] = []
     private var isClosed = false
     private let condition = NSCondition()

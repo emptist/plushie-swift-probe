@@ -87,6 +87,15 @@ jobs:
       - name: Build
         run: swift build -c release --disable-sandbox
 
+      - name: Build with strict concurrency checking
+        # The Linux runner ships a newer Swift whose strict-concurrency
+        # diagnostics are errors, not warnings. Checking explicitly
+        # keeps macOS and Linux on the same footing and catches data
+        # races before they reach the renderer.
+        run: |
+          swift build -c release --disable-sandbox \
+            -Xswiftc -strict-concurrency=complete
+
       - name: Unit tests (ID-keyed diff)
         run: swift test --disable-sandbox
 
